@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Змейка: Апельсиновое Приключение</title>
+    <style>
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            background: linear-gradient(135deg, #a8e6cf 0%, #dcedc1 100%); 
+            color: #1b5e20; 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            flex-direction: column;
+        }
+
+        #game-container {
+            text-align: center;
+            position: relative;
+        }
+
+        h1 {
+            margin-bottom: 5px;
+            font-size: 36px;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.1);
+        }
+
+        #score {
+            font-size: 26px;
+            font-weight: bold;
+            margin-bottom: 15px;
+            background: rgba(255, 255, 255, 0.6);
+            padding: 5px 15px;
+            border-radius: 20px;
+            display: inline-block;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+        }
+
+        canvas {
+            border: 6px solid #2e7d32;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.15);
+            background-color: #388e3c; 
+            display: block;
+        }
+
+        .controls-hint {
+            margin-top: 10px;
+            font-size: 14px;
+            color: #388e3c;
+            font-weight: 500;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <h1>Апельсиновая Змейка</h1>
+        <div id="score">Счёт: 0</div>
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        <div class="controls-hint"><b>Esc</b> — пауза | При проигрыше нажмите <b>Пробел</b> для рестарта</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+
+        const gridSize = 20; 
+        const width = canvas.width;
+        const height = canvas.height;
+
+        let snake = [
+            { x: 200, y: 200 },
+            { x: 180, y: 200 },
+            { x: 160, y: 200 }
+        ];
+
+        let food = { x: 0, y: 0 };
+        let dx = gridSize; 
+        let dy = 0;        
+        let score = 0;
+        let gameSpeed = 100; 
+        let isGameRunning = false;
+        let isPaused = false; 
+        let isGameOver = false; 
+        let gameLoop;
+
+        // Переменные для анимации апельсина
+        let foodScale = 0; // Текущий размер апельсина (от 0 до 1)
+        let foodTimer = null; // Таймер задержки перед появлением
+
+        const snakeColor = '#2e7d32'; 
+
+        function drawSnakePart(part, index, snakeArray) {
+            ctx.save();
+            ctx.translate(part.x + gridSize/2, part.y + gridSize/2);
+
+            const isHead = index === 0;
+            const isTail = index === snakeArray.length - 1;
+
+            let angle = 0;
+            if (index < snakeArray.length - 1) {
+                const nextPart = snakeArray[index + 1];
+                angle = Math.atan2(part.y - nextPart.y, part.x - nextPart.x);
+            } else {
+                const prevPart = snakeArray[index - 1];
+                angle = Math.atan2(prevPart.y - part.y, prevPart.x - part.x);
+            }
+            ctx.rotate(angle);
+
+            ctx.fillStyle = snakeColor;
+
+            if (isHead) {
+                ctx.beginPath();
+                ctx.arc(0, 0, gridSize/2 + 1, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = 'white';
+                ctx.beginPath();
+                ctx.arc(2, -5, 3.5, 0, Math.PI * 2);
+                ctx.arc(2, 5, 3.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = 'black';
+                ctx.beginPath();
+                ctx.arc(3.5, -5, 1.8, 0, Math.PI * 2);
+                ctx.arc(3.5, 5, 1.8, 0, Math.PI * 2);
+                ctx.fill();
+
+            } else if (isTail) {
+                ctx.beginPath();
+                ctx.moveTo(gridSize/2, 0);
+                ctx.quadraticCurveTo(0, gridSize/2, -gridSize/2, 2);
+                ctx.lineTo(-gridSize/2, -2);
+                ctx.quadraticCurveTo(0, -gridSize/2, gridSize/2, 0);
+                ctx.fill();
+
+            } else {
+                ctx.beginPath();
+                ctx.ellipse(0, 0, gridSize/2 + 2, gridSize/2 - 1, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.strokeStyle = '#4caf50'; 
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.arc(-2, 0, gridSize/2 - 3, -Math.PI/3, Math.PI/3);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(3, 0, gridSize/2 - 3, -Math.PI/3, Math.PI/3);
+                ctx.stroke();
+            }
+
+            ctx.restore();
+        }
+
+        function drawSnake() {
+            for (let i = snake.length - 1; i >= 0; i--) {
+                drawSnakePart(snake[i], i, snake);
+            }
+        }
+
+        // --- Сочный Апельсин с поддержкой плавной анимации ---
+        function drawFood() {
+            // Если размер равен нулю (апельсин «прячется» во время паузы), ничего не рисуем
+            if (foodScale <= 0) return;
+
+            ctx.save();
+            ctx.translate(food.x + gridSize/2, food.y + gridSize/2);
+            
+            // Масштабируем контекст для анимации роста
+            ctx.scale(foodScale, foodScale);
+
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+            ctx.beginPath();
+            ctx.arc(0, 4, (gridSize/2) - 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#ff9800'; 
+            ctx.beginPath();
+            ctx.arc(0, 0, (gridSize/2) - 1, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#1b5e20'; 
+            ctx.beginPath();
+            ctx.ellipse(2, -7, 2, 4, Math.PI / 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+
+            // Если апельсин еще не вырос до конца, увеличиваем его размер к следующему кадру
+            if (foodScale < 1 && isGameRunning && !isPaused && !isGameOver) {
+                foodScale += 0.2; // Скорость вырастания
+                if (foodScale > 1) foodScale = 1;
+            }
+        }
+
+        function drawGrid() {
+            ctx.fillStyle = '#43a047'; 
+            ctx.fillRect(0, 0, width, height);
+
+            ctx.strokeStyle = '#4caf50'; 
+            ctx.lineWidth = 1;
+
+            for (let x = 0; x < width; x += gridSize) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, height);
+                ctx.stroke();
+            }
+            for (let y = 0; y < height; y += gridSize) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(width, y);
+                ctx.stroke();
+            }
+        }
+
+        function drawPauseScreen() {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)'; 
+            ctx.fillRect(0, 0, width, height);
+
+            ctx.fillStyle = 'white';
+            ctx.font = 'bold 48px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('ПАУЗА', width / 2, height / 2);
+            
+            ctx.font = '20px Arial';
+            ctx.fillText('Нажми Escape для продолжения', width / 2, height / 2 + 40);
+        }
+
+        function drawGameOverScreen() {
+            ctx.fillStyle = 'rgba(183, 28, 28, 0.75)'; 
+            ctx.fillRect(0, 0, width, height);
+
+            ctx.fillStyle = 'white';
+            ctx.textAlign = 'center';
+            
+            ctx.font = 'bold 54px Arial';
+            ctx.fillText('ИГРА ОКОНЧЕНА', width / 2, height / 2 - 20);
+            
+            ctx.font = '24px Arial';
+            ctx.fillText('Твой счёт: ' + score, width / 2, height / 2 + 30);
+            
+            ctx.font = 'italic 18px Arial';
+            ctx.fillText('Нажми ПРОБЕЛ или ENTER, чтобы начать заново', width / 2, height / 2 + 80);
+        }
+
+        function mainLoop() {
+            if (!isGameRunning || isPaused || isGameOver) return;
+
+            drawGrid();
+            drawFood();
+            moveSnake();
+            drawSnake();
+
+            if (checkGameOver()) {
+                endGame();
+                return;
+            }
+
+            // Проверяем поедание только если апельсин уже материализовался
+            if (foodScale === 1 && snake[0].x === food.x && snake[0].y === food.y) {
+                score++;
+                scoreElement.innerText = 'Счёт: ' + score;
+                triggerFoodRespawn(); // Запускаем хитрый респавн с паузой
+            } else if (foodScale === 1) {
+                snake.pop();
+            } else {
+                // Если апельсин на паузе или растет, змейка двигается как обычно
+                snake.pop();
+            }
+        }
+
+        function moveSnake() {
+            const head = { x: snake[0].x + dx, y: snake[0].y + dy };
+            snake.unshift(head);
+        }
+
+        // Логика исчезновения, паузы и последующего спавна
+        function triggerFoodRespawn() {
+            foodScale = 0; // Сразу прячем съеденный апельсин
+            
+            // Ставим задержку (около 200 миллисекунд, чтобы глаз успел заметить пустоту)
+            foodTimer = setTimeout(() => {
+                placeFood();
+                foodScale = 0.1; // Начинаем растить его с маленькой точки
+            }, 200); 
+        }
+
+        function placeFood() {
+            food.x = Math.floor(Math.random() * (width / gridSize)) * gridSize;
+            food.y = Math.floor(Math.random() * (height / gridSize)) * gridSize;
+
+            snake.forEach(part => {
+                if (part.x === food.x && part.y === food.y) {
+                    placeFood();
+                }
+            });
+        }
+
+        function checkGameOver() {
+            const head = snake[0];
+            if (head.x < 0 || head.x >= width || head.y < 0 || head.y >= height) return true;
+            for (let i = 1; i < snake.length; i++) {
+                if (snake[i].x === head.x && snake[i].y === head.y) return true;
+            }
+            return false;
+        }
+
+        function handleKeyPress(event) {
+            const LEFT_KEY = 37;
+            const RIGHT_KEY = 39;
+            const UP_KEY = 38;
+            const DOWN_KEY = 40;
+            const ESCAPE_KEY = 27;
+            const SPACE_KEY = 32;
+            const ENTER_KEY = 13;
+
+            const keyPressed = event.keyCode;
+
+            if (isGameOver) {
+                if (keyPressed === SPACE_KEY || keyPressed === ENTER_KEY) {
+                    startGame();
+                }
+                return;
+            }
+
+            if (keyPressed === ESCAPE_KEY) {
+                if (isGameRunning) {
+                    isPaused = !isPaused; 
+                    if (isPaused) {
+                        drawPauseScreen(); 
+                    }
+                }
+                return;
+            }
+
+            if (isPaused) return;
+
+            const goingUp = dy === -gridSize;
+            const goingDown = dy === gridSize;
+            const goingRight = dx === gridSize;
+            const goingLeft = dx === -gridSize;
+
+            if (keyPressed === LEFT_KEY && !goingRight) { dx = -gridSize; dy = 0; }
+            if (keyPressed === UP_KEY && !goingDown) { dx = 0; dy = -gridSize; }
+            if (keyPressed === RIGHT_KEY && !goingLeft) { dx = gridSize; dy = 0; }
+            if (keyPressed === DOWN_KEY && !goingUp) { dx = 0; dy = gridSize; }
+        }
+
+        function startGame() {
+            snake = [
+                { x: 200, y: 200 },
+                { x: 180, y: 200 },
+                { x: 160, y: 200 }
+            ];
+            dx = gridSize;
+            dy = 0;
+            score = 0;
+            scoreElement.innerText = 'Счёт: ' + score;
+            
+            if (foodTimer) clearTimeout(foodTimer);
+            placeFood();
+            foodScale = 1; // Первый апельсин появляется сразу полноценным
+            
+            isGameRunning = true;
+            isPaused = false;
+            isGameOver = false; 
+            
+            clearInterval(gameLoop);
+            gameLoop = setInterval(mainLoop, gameSpeed);
+        }
+
+        function endGame() {
+            isGameOver = true; 
+            clearInterval(gameLoop);
+            drawGameOverScreen(); 
+        }
+
+        document.addEventListener('keydown', handleKeyPress);
+        startGame();
+    </script>
+</body>
+</html>
